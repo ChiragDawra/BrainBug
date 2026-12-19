@@ -117,3 +117,11 @@ client/.env
 
 # Optional - if using Docker
 .docker/
+# Secrets: never commit these
+*.pem
+*.key
+env_dump*
+.env.*
+!.env.example
+!brainbug-frontend/.env.development
+!brainbug-frontend/.env.production
