@@ -1,34 +1,28 @@
-import express from "express";
-import cors from "cors";
-import dotenv from "dotenv";
-import analyzeRoute from "./routes/analyzeRoute.js";
-import dashboardRoute from "./routes/dashboardRoute.js";
-import analyticsRoute from "./routes/analyticsRoute.js";
-import bugHistoryRoute from "./routes/bugHistoryRoute.js";
+import "dotenv/config";
 import mongoose from "mongoose";
+import { createApp } from "./app.js";
+import { jwtSecret } from "./middleware/auth.js";
 
-dotenv.config();
 
-const app = express();
-app.use(cors({
-  origin: ['http://localhost:3000', 'http://localhost:3001'],
-  credentials: true
-}));
-app.use(express.json({ limit: "5mb" }));
-
-// Database connection (MongoDB)
-mongoose.connect(process.env.MONGO_URI)
-  .then(() => console.log("🔥 MongoDB Connected"))
-  .catch(err => console.log("DB Error:", err));
-
-// Routes
-app.use("/api/analyze", analyzeRoute);
-app.use("/api/dashboard", dashboardRoute);
-app.use("/api/analytics", analyticsRoute);
-app.use("/api/bug-history", bugHistoryRoute);
+// Fail at start-up, not on the first sign-in, if production has no JWT secret.
+jwtSecret();
+if (!process.env.MONGO_URI) {
+  console.error("MONGO_URI is not set");
+  process.exit(1);
+}
+if (!process.env.GEMINI_API_KEY) {
+  console.warn("GEMINI_API_KEY is not set: analyses will use the built-in checks only.");
+}
 
 const PORT = process.env.PORT || 5001;
 
-app.listen(PORT, () => {
-  console.log(`🚀 BrainBug Backend running on http://localhost:${PORT}`);
-});
+mongoose
+  .connect(process.env.MONGO_URI)
+  .then(() => {
+    console.log("MongoDB connected");
+    createApp().listen(PORT, () => console.log(`BrainBug backend on http://localhost:${PORT}`));
+  })
+  .catch((err) => {
+    console.error("Could not connect to MongoDB:", err.message);
+    process.exit(1);
+  });

@@ -1,6 +1,6 @@
 import { ReactNode } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
-import { Brain, Home, History, BarChart3, LayoutDashboard, Sun, Moon, LogOut, User } from 'lucide-react';
+import { Brain, Home, History, BarChart3, LayoutDashboard, Sun, Moon, LogOut, User, ScanSearch } from 'lucide-react';
 import { Button } from './ui/button';
 import { useTheme } from '../contexts/ThemeContext';
 import { useAuth } from '../contexts/AuthContext';
@@ -24,16 +24,16 @@ export function Layout({ children }: LayoutProps) {
       {/* Header */}
       <header className="border-b border-gray-800 dark:border-gray-800 light:border-gray-200 bg-[#161b22] dark:bg-[#161b22] light:bg-white transition-colors">
         <div className="container mx-auto px-6 py-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <Brain className="h-8 w-8 text-cyan-400" />
               <div>
-                <h1 className="text-xl bg-gradient-to-r from-cyan-400 to-purple-500 bg-clip-text text-transparent">Bug Brain</h1>
+                <h1 className="text-xl bg-gradient-to-r from-cyan-400 to-purple-500 bg-clip-text text-transparent">BrainBug</h1>
                 <p className="text-sm text-gray-400 dark:text-gray-400 light:text-gray-600">Your AI Coding Companion</p>
               </div>
             </div>
-            <div className="flex items-center gap-6">
-              <nav className="flex gap-4">
+            <div className="flex flex-wrap items-center gap-4 lg:gap-6">
+              <nav className="flex flex-wrap gap-2 lg:gap-4">
                 <NavLink
                   to="/"
                   className={({ isActive }) =>
@@ -46,6 +46,19 @@ export function Layout({ children }: LayoutProps) {
                 >
                   <Home className="h-4 w-4" />
                   Home
+                </NavLink>
+                <NavLink
+                  to="/analyze"
+                  className={({ isActive }) =>
+                    `flex items-center gap-2 px-4 py-2 rounded-lg transition-colors ${
+                      isActive
+                        ? 'bg-gradient-to-r from-cyan-500 to-purple-500 text-white'
+                        : 'text-gray-400 dark:text-gray-400 light:text-gray-600 hover:text-gray-100 dark:hover:text-gray-100 light:hover:text-gray-900 hover:bg-gray-800 dark:hover:bg-gray-800 light:hover:bg-gray-100'
+                    }`
+                  }
+                >
+                  <ScanSearch className="h-4 w-4" />
+                  Analyze
                 </NavLink>
                 <NavLink
                   to="/dashboard"

@@ -26,14 +26,15 @@ services:
       - NODE_ENV=production
       - PORT=5001
       - MONGO_URI=mongodb://mongodb:27017/brainbug
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET in .env}
+      - HF_ENDPOINT_URL=${HF_ENDPOINT_URL:-}
+      - HF_TOKEN=${HF_TOKEN:-}
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000}
     depends_on:
       - mongodb
     networks:
       - brainbug-network
-    volumes:
-      - ./brainbug-backend:/app
-      - /app/node_modules
 
   # Frontend
   frontend:

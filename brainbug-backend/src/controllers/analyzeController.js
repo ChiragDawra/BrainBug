@@ -1,105 +1,91 @@
 import { runMLModel } from "../services/mlService.js";
-import { analyzeWithGemini } from "../services/geminiService.js";
-import { saveBugEntry, updateUserAnalysisAsync } from "../services/dbService.js";
-import mongoose from "mongoose";
+import { analyzeWithGemini, buildPrompt, isGeminiConfigured } from "../services/geminiService.js";
+import { analysisFromFindings, languageFromPath } from "../services/staticAnalyzer.js";
+import { historyHint } from "../services/insights.js";
+import { saveBugEntry, userHistory } from "../services/dbService.js";
 
+const MAX_CODE = 20_000;
+
+/**
+ * POST /api/analyze  { code, filePath?, language? }
+ *
+ * 1. Rule checks (and the optional code model) look for known mistakes.
+ * 2. Gemini reviews the code with those findings and the user's most common
+ *    past mistakes in the prompt. Without a key, or if it fails, the rule
+ *    findings become the analysis.
+ * 3. Real bugs are saved to the user's history; clean code is not.
+ */
 export const analyzeCode = async (req, res) => {
-    try {
-        const { code, filePath, userId } = req.body;
-
-        if (!code) {
-            return res.status(400).json({ error: "Code is required" });
-        }
-
-        if (!userId) {
-            return res.status(400).json({ error: "userId is required" });
-        }
-
-        // 1. Run ML prediction
-        const mlOutput = await runMLModel(code);
-
-        // 2. Gemini analysis with filePath
-        const geminiOutput = await analyzeWithGemini(code, mlOutput, filePath || "");
-
-        // 3. Parse the JSON string from Gemini
-        let analysis;
-        try {
-            analysis = JSON.parse(geminiOutput.analysis);
-        } catch (parseError) {
-            console.error("Failed to parse Gemini JSON:", parseError);
-            // Fallback structure if parsing fails
-            analysis = {
-                bugType: "Unknown",
-                rootCause: geminiOutput.analysis || "Analysis unavailable",
-                recommendation: "Review the code carefully",
-                suggestedFix: "Please review the analysis above"
-            };
-        }
-
-        // 4. Extract project name and language from filePath
-        const projectName = filePath ? filePath.split('/').filter(Boolean)[0] || 'Unknown' : 'Unknown';
-        const language = filePath ? getLanguageFromPath(filePath) : 'Other';
-
-        // 5. Handle userId - convert to ObjectId only if it's a valid 24-char hex string
-        // Otherwise keep as string (for demo/test users like "demo-user-123")
-        let userIdForDb = userId;
-        if (typeof userId === 'string' && mongoose.Types.ObjectId.isValid(userId) && userId.length === 24) {
-            userIdForDb = new mongoose.Types.ObjectId(userId);
-        }
-
-        // 6. Create and save BugEntry
-        const bugEntry = await saveBugEntry({
-            userId: userIdForDb,
-            projectName,
-            language,
-            filePath: filePath || 'Unknown',
-            bugType: analysis.bugType || 'Unknown',
-            rootCause: analysis.rootCause || 'No root cause provided',
-            recommendation: analysis.recommendation || 'No recommendation provided',
-            suggestedFix: analysis.suggestedFix || 'No fix suggested'
-        });
-
-        // 7. Asynchronously update UserAnalysis (don't wait for it)
-        // Only update if userId is a valid ObjectId (skip for demo users)
-        if (userIdForDb instanceof mongoose.Types.ObjectId || 
-            (typeof userIdForDb === 'string' && mongoose.Types.ObjectId.isValid(userIdForDb) && userIdForDb.length === 24)) {
-            const userIdForAnalysis = userIdForDb instanceof mongoose.Types.ObjectId 
-                ? userIdForDb 
-                : new mongoose.Types.ObjectId(userIdForDb);
-            updateUserAnalysisAsync(userIdForAnalysis).catch(err => {
-                console.error("Error updating UserAnalysis:", err);
-            });
-        }
-
-        // 8. Send response
-        return res.json({
-            success: true,
-            ml: mlOutput,
-            gemini: analysis,
-            bugEntry: {
-                id: bugEntry._id,
-                bugType: bugEntry.bugType,
-                projectName: bugEntry.projectName,
-                language: bugEntry.language
-            }
-        });
-
-    } catch (err) {
-        console.error("Error in analyzeCode:", err);
-        res.status(500).json({ error: "Internal Server Error", message: err.message });
+  try {
+    const code = typeof req.body?.code === "string" ? req.body.code : "";
+    const filePath = typeof req.body?.filePath === "string" ? req.body.filePath.trim().slice(0, 300) : "";
+    if (!code.trim()) return res.status(400).json({ error: "Paste some code to analyse" });
+    if (code.length > MAX_CODE) {
+      return res.status(413).json({ error: `Code is too long; keep it under ${MAX_CODE.toLocaleString()} characters` });
     }
-};
 
-// Helper function to detect language from file path
-const getLanguageFromPath = (filePath) => {
-    const ext = filePath.split('.').pop()?.toLowerCase();
-    const langMap = {
-        'ts': 'TypeScript',
-        'tsx': 'TypeScript',
-        'js': 'JavaScript',
-        'jsx': 'JavaScript',
-        'py': 'Python',
-        'java': 'Java'
-    };
-    return langMap[ext] || 'Other';
+    const requested = typeof req.body?.language === "string" ? req.body.language : "";
+    const fromPath = filePath ? languageFromPath(filePath) : "Other";
+    const staticResult = await runMLModel(code, requested && requested !== "Other" ? requested : fromPath);
+    const language = staticResult.language;
+
+    const history = await userHistory(req.userId, 200);
+
+    let analysis = analysisFromFindings(staticResult);
+    let source = "static";
+    let aiError = null;
+    if (isGeminiConfigured()) {
+      try {
+        const prompt = buildPrompt({ code, language, filePath, staticResult, history: historyHint(history) });
+        analysis = (await analyzeWithGemini(prompt)).analysis;
+        source = "gemini";
+      } catch (err) {
+        aiError = err.message;
+        console.error("Gemini unavailable, using rule findings:", err.message);
+      }
+    }
+
+    const pastSameType = analysis.hasBug ? history.filter((h) => h.bugType === analysis.bugType).length : 0;
+    const repeat = pastSameType > 0 ? { bugType: analysis.bugType, count: pastSameType } : null;
+
+    let bugEntry = null;
+    if (analysis.hasBug) {
+      bugEntry = await saveBugEntry({
+        userId: req.userId,
+        projectName: filePath ? filePath.split(/[\\/]/).filter(Boolean)[0] || "Unknown" : "Unknown",
+        language,
+        filePath: filePath || "Unknown",
+        bugType: analysis.bugType,
+        rootCause: analysis.rootCause,
+        recommendation: analysis.recommendation,
+        suggestedFix: analysis.suggestedFix,
+        source,
+        findings: staticResult.findings.slice(0, 20).map(({ rule, bugType, severity, line, message }) => ({
+          rule,
+          bugType,
+          severity,
+          line,
+          message,
+        })),
+        isRepeat: Boolean(repeat),
+      });
+    }
+
+    return res.json({
+      success: true,
+      saved: Boolean(bugEntry),
+      id: bugEntry ? String(bugEntry._id) : null,
+      language,
+      source,
+      aiError: aiError ? "The AI review failed, so this result comes from the built-in checks." : null,
+      analysis,
+      repeat,
+      findings: staticResult.findings,
+      qualityScore: staticResult.quality_score,
+      modelOutput: staticResult.model,
+    });
+  } catch (err) {
+    console.error("Error in analyzeCode:", err);
+    return res.status(500).json({ error: "Analysis failed" });
+  }
 };

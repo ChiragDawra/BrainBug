@@ -1,196 +1,80 @@
-import React, { useState, useEffect } from 'react';
-import { AlertTriangle, Filter, Calendar } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlertTriangle, Calendar, Filter, Repeat, Trash2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Button } from '../ui/button';
-// Import your API functions
-import { getBugHistory, getBugTypes } from '../../services/api'; 
-// 👆 NOTE: You will need to create getBugTypes() in your api.ts file
-
-// --- 1. Define your data interfaces ---
-// This interface must match the data from your API
-interface Bug {
-  id: string; // Use string for DB IDs
-  type: string;
-  file: string;
-  line: number;
-  date: string; // Keep as string (e.g., "2024-12-11")
-  snippet: string;
-  language: string;
-}
+import { deleteBug, errorMessage, getBugHistory, getBugTypes, type BugRecord } from '../../services/api';
 
 interface Filters {
-  date: string; // 'all', '2024-12-11', ...
-  type: string; // 'all', 'Null Pointer Exception', ...
+  date: 'all' | 'today' | 'week' | 'month' | 'year';
+  type: string;
 }
 
+const DATE_LABELS: Record<Filters['date'], string> = {
+  all: 'All dates',
+  today: 'Today',
+  week: 'Last 7 days',
+  month: 'Last 30 days',
+  year: 'Last year',
+};
+
 export function BugHistory() {
-  // --- 2. Set up your state hooks ---
-  
-  // State for the selected filters
-  const [filters, setFilters] = useState<Filters>({
-    date: 'all',
-    type: 'all',
-  });
-
-  // State for the list of available filter options (e.g., all bug types)
+  const [filters, setFilters] = useState<Filters>({ date: 'all', type: 'all' });
   const [bugTypes, setBugTypes] = useState<string[]>([]);
-  // TODO: You can also add state for available dates if needed
-
-  // State for the bug list returned from the API
-  const [bugs, setBugs] = useState<Bug[]>([]); // Default to an empty array
-  const [loading, setLoading] = useState<boolean>(true);
+  const [bugs, setBugs] = useState<BugRecord[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // --- 3. Data Fetching Hooks ---
-
-  // Effect 1: Fetch the list of bugs based on the current filters
   useEffect(() => {
-    const fetchBugs = async () => {
-      try {
-        setLoading(true);
-        setError(null);
-        
-        // Pass the current filter state to the API
-        const fetchedBugs = await getBugHistory(filters); 
-        setBugs(fetchedBugs); // Store the returned array
-
-      } catch (err: any) {
-        setError('Failed to fetch bug history.');
-        setBugs([]); // Clear bugs on error
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+    getBugHistory({ ...filters, page })
+      .then((res) => {
+        if (cancelled) return;
+        setBugs((prev) => (page === 1 ? res.data : [...prev, ...res.data]));
+        setTotalPages(res.pagination.totalPages);
+        setTotal(res.pagination.total);
+      })
+      .catch((err) => !cancelled && setError(errorMessage(err, 'Could not load bug history.')))
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
     };
-    
-    fetchBugs();
-  }, [filters]); // ⭐️ This re-runs whenever the 'filters' state changes
+  }, [filters, page]);
 
-  // Effect 2: Fetch the available filter options (e.g., all bug types)
-  // This runs only ONCE when the component mounts
   useEffect(() => {
-    const fetchFilterOptions = async () => {
-      try {
-        // You'll need to create this function in api.ts
-        // It should just return an array of strings: ['Null Pointer', 'Type Mismatch', ...]
-        const types = await getBugTypes(); 
-        setBugTypes(types);
-      } catch (err) {
-        console.error("Failed to fetch filter options:", err);
-        // We can still function, the dropdown will just be empty
-      }
-    };
-    
-    fetchFilterOptions();
-  }, []); // Empty array [] means this runs only once
+    getBugTypes().then(setBugTypes).catch(() => setBugTypes([]));
+  }, []);
 
-  // --- 4. Filter Change Handlers ---
-  // These functions update the 'filters' state, which triggers the effect above
-  const handleFilterChange = (filterName: keyof Filters, value: string) => {
-    setFilters(prevFilters => ({
-      ...prevFilters,
-      [filterName]: value,
-    }));
+  const change = (patch: Partial<Filters>) => {
+    setPage(1);
+    setFilters((f) => ({ ...f, ...patch }));
   };
 
-  const clearFilters = () => {
-    setFilters({
-      date: 'all',
-      type: 'all',
-    });
+  const remove = async (id: string) => {
+    if (!window.confirm('Delete this bug from your history? Your stats will be recalculated without it.')) return;
+    try {
+      await deleteBug(id);
+      setBugs((b) => b.filter((x) => x.id !== id));
+      setTotal((n) => n - 1);
+    } catch (err) {
+      setError(errorMessage(err, 'Could not delete the entry.'));
+    }
   };
 
-  // --- 5. Render Function for the list ---
-  // This helper function neatly handles loading, error, and empty states
-  const renderBugList = () => {
-    if (loading) {
-      return (
-        <Card className="bg-[#161b22] border-gray-800">
-          <CardContent className="py-12 text-center">
-            <p className="text-gray-400 animate-pulse">Loading bug history...</p>
-          </CardContent>
-        </Card>
-      );
-    }
-
-    if (error) {
-      return (
-        <Card className="bg-[#161b22] border-gray-800">
-          <CardContent className="py-12 text-center">
-            <AlertTriangle className="h-12 w-12 text-red-600 mx-auto mb-4" />
-            <p className="text-gray-400">{error}</p>
-          </CardContent>
-        </Card>
-      );
-    }
-
-    if (bugs.length === 0) {
-      // This is the "No bugs found" state
-      return (
-        <Card className="bg-[#161b22] border-gray-800">
-          <CardContent className="py-12 text-center">
-            <AlertTriangle className="h-12 w-12 text-gray-600 mx-auto mb-4" />
-            <p className="text-gray-400">No bugs found matching your filters</p>
-          </CardContent>
-        </Card>
-      );
-    }
-
-    // This is the "Success" state
-    return (
-      <div className="space-y-4">
-        {bugs.map((bug) => (
-          <Card key={bug.id} className="bg-[#161b22] border-gray-800 hover:border-cyan-500/50 transition-colors">
-            <CardHeader>
-              <div className="flex items-start justify-between">
-                <div className="flex items-start gap-3">
-                  <AlertTriangle className="h-5 w-5 text-yellow-500 mt-1" />
-                  <div>
-                    <CardTitle className="text-lg">{bug.type}</CardTitle>
-                    <p className="text-sm text-gray-400 mt-1">
-                      {bug.file}:<span className="text-blue-400">{bug.line}</span>
-                    </p>
-                  </div>
-                </div>
-                <div className="text-sm text-gray-500">
-                  {new Date(bug.date).toLocaleDateString('en-US', { 
-                    month: 'short', 
-                    day: 'numeric', 
-                    year: 'numeric' 
-                  })}
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent>
-              <div className="bg-[#0d1117] rounded-lg p-4 border border-gray-800">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs text-gray-500">Code Snippet</span>
-                  <span className="text-xs text-blue-400">{bug.language}</span>
-                </div>
-                <pre className="text-sm text-gray-300 overflow-x-auto">
-                  <code>{bug.snippet}</code>
-                </pre>
-              </div>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-    );
-  };
-
-  // --- 6. Main JSX Return ---
   return (
     <div className="space-y-6">
-      {/* Page Header (Static) */}
       <div>
         <h2 className="text-3xl mb-2">
           <span className="bg-gradient-to-r from-cyan-400 to-purple-500 bg-clip-text text-transparent">Bug History</span>
         </h2>
-        <p className="text-gray-400">Deep dive into all your coding mistakes</p>
+        <p className="text-gray-400">Every bug BrainBug has found in your code, newest first</p>
       </div>
 
-      {/* Filters (Dynamic) */}
       <Card className="bg-gradient-to-br from-cyan-500/5 to-purple-500/5 border-cyan-500/30">
         <CardContent className="pt-6">
           <div className="flex flex-wrap gap-4 items-center">
@@ -198,33 +82,29 @@ export function BugHistory() {
               <Filter className="h-4 w-4 text-gray-400" />
               <span className="text-sm text-gray-400">Filters:</span>
             </div>
-            
             <div className="flex items-center gap-2">
               <Calendar className="h-4 w-4 text-gray-400" />
-              <Select value={filters.date} onValueChange={(value: any) => handleFilterChange('date', value)}>
+              <Select value={filters.date} onValueChange={(value) => change({ date: value as Filters['date'] })}>
                 <SelectTrigger className="w-[180px] bg-[#0d1117] border-gray-700">
-                  <SelectValue placeholder="Filter by Date" />
+                  <SelectValue placeholder="Filter by date" />
                 </SelectTrigger>
                 <SelectContent className="bg-[#161b22] border-gray-700">
-                  <SelectItem value="all">All Dates</SelectItem>
-                  {/* You can hard-code dates or fetch them like bug types */}
-                  <SelectItem value="2024-12-11">Dec 11, 2024</SelectItem>
-                  <SelectItem value="2024-12-10">Dec 10, 2024</SelectItem>
-                  <SelectItem value="2024-12-09">Dec 09, 2024</SelectItem>
-                  <SelectItem value="2024-12-08">Dec 08, 2024</SelectItem>
-                  <SelectItem value="2024-12-07">Dec 07, 2024</SelectItem>
+                  {Object.entries(DATE_LABELS).map(([value, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
-
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 text-gray-400" />
-              <Select value={filters.type} onValueChange={(value : any) => handleFilterChange('type', value)}>
-                <SelectTrigger className="w-[200px] bg-[#0d1117] border-gray-700">
-                  <SelectValue placeholder="Filter by Bug Type" />
+              <Select value={filters.type} onValueChange={(value) => change({ type: value })}>
+                <SelectTrigger className="w-[220px] bg-[#0d1117] border-gray-700">
+                  <SelectValue placeholder="Filter by bug type" />
                 </SelectTrigger>
                 <SelectContent className="bg-[#161b22] border-gray-700">
-                  <SelectItem value="all">All Bug Types</SelectItem>
+                  <SelectItem value="all">All bug types</SelectItem>
                   {bugTypes.map((type) => (
                     <SelectItem key={type} value={type}>
                       {type}
@@ -233,23 +113,81 @@ export function BugHistory() {
                 </SelectContent>
               </Select>
             </div>
-
             {(filters.date !== 'all' || filters.type !== 'all') && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={clearFilters}
-                className="bg-[#0d1117] border-gray-700 hover:bg-gray-800"
-              >
-                Clear Filters
+              <Button variant="outline" size="sm" onClick={() => change({ date: 'all', type: 'all' })} className="bg-[#0d1117] border-gray-700 hover:bg-gray-800">
+                Clear filters
               </Button>
             )}
+            <span className="ml-auto text-sm text-gray-500">{total} bug{total === 1 ? '' : 's'}</span>
           </div>
         </CardContent>
       </Card>
 
-      {/* Bug Cards List (Dynamic) */}
-      {renderBugList()}
+      {error && (
+        <p role="alert" className="text-sm text-red-400 bg-red-500/10 border border-red-500/30 rounded-md px-3 py-2">{error}</p>
+      )}
+
+      {!loading && !error && bugs.length === 0 && (
+        <Card className="bg-[#161b22] border-gray-800">
+          <CardContent className="py-12 text-center">
+            <AlertTriangle className="h-12 w-12 text-gray-600 mx-auto mb-4" />
+            <p className="text-gray-400">No bugs found matching your filters</p>
+          </CardContent>
+        </Card>
+      )}
+
+      <div className="space-y-4">
+        {bugs.map((bug) => (
+          <Card key={bug.id} className="bg-[#161b22] border-gray-800 hover:border-cyan-500/50 transition-colors">
+            <CardHeader>
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <AlertTriangle className="h-5 w-5 text-yellow-500 mt-1 shrink-0" />
+                  <div>
+                    <CardTitle className="text-lg flex flex-wrap items-center gap-2">
+                      {bug.type}
+                      {bug.isRepeat && (
+                        <span className="text-xs px-2 py-0.5 rounded border border-pink-500/40 bg-pink-500/10 text-pink-300 flex items-center gap-1">
+                          <Repeat className="h-3 w-3" /> repeat
+                        </span>
+                      )}
+                    </CardTitle>
+                    <p className="text-sm text-gray-400 mt-1">
+                      {bug.file}
+                      {bug.line ? <span className="text-blue-400">:{bug.line}</span> : null} · {bug.language} ·{' '}
+                      {bug.source === 'gemini' ? 'AI review' : 'built-in checks'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="text-sm text-gray-500 whitespace-nowrap">
+                    {new Date(bug.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
+                  </span>
+                  <button onClick={() => remove(bug.id)} className="text-gray-500 hover:text-red-400" aria-label="Delete this bug">
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <p className="text-sm text-gray-300">{bug.rootCause}</p>
+              <div className="bg-[#0d1117] rounded-lg p-4 border border-gray-800">
+                <span className="text-xs text-gray-500">Suggested fix</span>
+                <pre className="text-sm text-gray-300 overflow-x-auto whitespace-pre-wrap font-mono mt-1">{bug.suggestedFix}</pre>
+              </div>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+
+      {loading && <p className="text-gray-400 animate-pulse text-center">Loading bug history…</p>}
+      {!loading && page < totalPages && (
+        <div className="text-center">
+          <Button variant="outline" onClick={() => setPage((p) => p + 1)} className="bg-[#0d1117] border-gray-700 hover:bg-gray-800">
+            Load more
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

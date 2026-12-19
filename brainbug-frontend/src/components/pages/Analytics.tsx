@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { PieChart, Pie, BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
-import { Sparkles, CheckCircle2, Target, TrendingUp, BookOpen } from 'lucide-react';
-import { getAnalyticsData } from '../../services/api'; // 1. Import your API function
+import { Sparkles, CheckCircle2, Target, Circle } from 'lucide-react';
+import { getAnalyticsData, errorMessage, type HeatmapRow, type RoadmapStep } from '../../services/api';
 
 // --- 2. Define your data interfaces ---
 // This interface matches the data keys in your static UI JSX
@@ -10,7 +10,8 @@ interface AnalyticsData {
   bugTypeDistribution: { name: string; value: number; color?: string }[]; // Added optional color
   bugsByProject: { project: string; bugs: number }[];
   bugsByLanguage: { language: string; bugs: number }[];
-  // Heatmap and AI Roadmap data are static in this example
+  heatmap: HeatmapRow[];
+  roadmap: RoadmapStep[];
 }
 
 // These colors will be added to the data we fetch
@@ -21,24 +22,9 @@ const DEFAULT_ANALYTICS_DATA: AnalyticsData = {
   bugTypeDistribution: [],
   bugsByProject: [],
   bugsByLanguage: [],
+  heatmap: [],
+  roadmap: [],
 };
-
-// --- Hard-coded data for static sections (Heatmap, AI Roadmap) ---
-// (This data is NOT fetched from the API in this example)
-const heatmapData = [
-  { hour: '12am', mon: 0, tue: 1, wed: 0, thu: 0, fri: 1, sat: 0, sun: 0 },
-  { hour: '2am', mon: 0, tue: 0, wed: 0, thu: 0, fri: 0, sat: 0, sun: 0 },
-  { hour: '4am', mon: 0, tue: 0, wed: 0, thu: 0, fri: 0, sat: 0, sun: 0 },
-  { hour: '6am', mon: 0, tue: 1, wed: 0, thu: 1, fri: 0, sat: 0, sun: 0 },
-  { hour: '8am', mon: 2, tue: 1, wed: 3, thu: 2, fri: 2, sat: 0, sun: 0 },
-  { hour: '10am', mon: 5, tue: 4, wed: 6, thu: 5, fri: 4, sat: 1, sun: 0 },
-  { hour: '12pm', mon: 3, tue: 4, wed: 3, thu: 4, fri: 3, sat: 2, sun: 1 },
-  { hour: '2pm', mon: 6, tue: 5, wed: 7, thu: 6, fri: 5, sat: 2, sun: 1 },
-  { hour: '4pm', mon: 8, tue: 7, wed: 9, thu: 8, fri: 6, sat: 1, sun: 0 },
-  { hour: '6pm', mon: 4, tue: 5, wed: 4, thu: 5, fri: 3, sat: 0, sun: 0 },
-  { hour: '8pm', mon: 2, tue: 3, wed: 2, thu: 2, fri: 1, sat: 0, sun: 0 },
-  { hour: '10pm', mon: 1, tue: 1, wed: 1, thu: 1, fri: 0, sat: 0, sun: 0 },
-];
 
 const getHeatmapColor = (value: number) => {
   if (value === 0) return '#0d1117';
@@ -74,7 +60,7 @@ export function Analytics() {
         const liveData = await getAnalyticsData();
         
         // Add colors to the pie chart data
-        const coloredBugTypeData = liveData.bugTypeDistribution.map((entry: { name: string, value: number }, index: number) => ({
+        const coloredBugTypeData = liveData.bugTypeDistribution.map((entry, index) => ({
           ...entry,
           color: PIE_COLORS[index % PIE_COLORS.length] // Assign color
         }));
@@ -84,8 +70,8 @@ export function Analytics() {
           bugTypeDistribution: coloredBugTypeData,
         });
 
-      } catch (err: any) {
-        setError(err.message || 'An unknown error occurred.');
+      } catch (err) {
+        setError(errorMessage(err, 'Could not load analytics.'));
         console.error(err);
         // On error, we just stay on the DEFAULT_ANALYTICS_DATA
       } finally {
@@ -106,6 +92,9 @@ export function Analytics() {
         </h2>
         <p className="text-gray-400">Visualize your coding patterns and bug trends</p>
       </div>
+      {error && (
+        <p role="alert" className="text-sm text-red-400 bg-red-500/10 border border-red-500/30 rounded-md px-3 py-2">{error}</p>
+      )}
 
       {/* Top Row - Pie and Bar Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -225,10 +214,10 @@ export function Analytics() {
         </CardContent>
       </Card>
 
-      {/* --- The sections below are still STATIC --- */}
-      {/* --- They use the hard-coded data from above --- */}
+      
+      
 
-      {/* Heatmap (Static) */}
+      {/* Heatmap */}
       <Card className="bg-[#161b22] border-gray-800">
         <CardHeader>
           <CardTitle>Bug Activity Heatmap</CardTitle>
@@ -245,7 +234,7 @@ export function Analytics() {
                   </div>
                 ))}
               </div>
-              {heatmapData.map((row) => (
+              {data.heatmap.map((row) => (
                 <div key={row.hour} className="flex gap-1 mb-1">
                   <div className="w-16 text-xs text-gray-400 flex items-center">
                     {row.hour}
@@ -303,34 +292,37 @@ export function Analytics() {
         </CardContent>
       </Card>
 
-      {/* AI-Powered Roadmap Section (Static) */}
+      {/* Growth roadmap */}
       <Card className="bg-gradient-to-br from-cyan-500/5 to-purple-500/5 border-cyan-500/30">
         <CardHeader>
           <div className="flex items-center gap-2">
             <Sparkles className="h-5 w-5 text-cyan-400" />
-            <CardTitle className="text-white">AI-Powered Growth Roadmap</CardTitle>
+            <CardTitle className="text-white">Growth Roadmap</CardTitle>
           </div>
           <p className="text-sm text-gray-400 mt-2">
-            Your personalized path to becoming a better developer, based on your bug patterns and coding style
+            Next steps worked out from your own bug history
           </p>
         </CardHeader>
         <CardContent className="space-y-6">
-          {/* ... (Static roadmap content remains unchanged) ... */}
-          <div className="relative pl-8 pb-8 border-l-2 border-cyan-500">
-            {/* ... */}
-          </div>
-          <div className="relative pl-8 pb-8 border-l-2 border-purple-500">
-            {/* ... */}
-          </div>
-          <div className="relative pl-8 pb-8 border-l-2 border-pink-500">
-            {/* ... */}
-          </div>
-          <div className="relative pl-8">
-            {/* ... */}
-          </div>
-          <div className="mt-6 p-4 rounded-lg bg-gradient-to-r from-cyan-500/10 to-purple-500/10 border border-cyan-500/30">
-            {/* ... */}
-          </div>
+          {data.roadmap.length === 0 ? (
+            <p className="text-sm text-gray-400">Analyse a few pieces of code and your roadmap appears here.</p>
+          ) : (
+            data.roadmap.map((step) => (
+              <div key={step.title} className="flex items-start gap-3 p-4 rounded-lg bg-[#0d1117] border border-gray-800">
+                {step.status === 'done' ? (
+                  <CheckCircle2 className="h-5 w-5 text-green-400 mt-0.5 shrink-0" />
+                ) : step.status === 'focus' ? (
+                  <Target className="h-5 w-5 text-pink-400 mt-0.5 shrink-0" />
+                ) : (
+                  <Circle className="h-5 w-5 text-cyan-400 mt-0.5 shrink-0" />
+                )}
+                <div>
+                  <p className="text-gray-100">{step.title}</p>
+                  <p className="text-sm text-gray-400 mt-1">{step.detail}</p>
+                </div>
+              </div>
+            ))
+          )}
         </CardContent>
       </Card>
     </div>

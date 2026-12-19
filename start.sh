@@ -13,7 +13,7 @@ fi
 if [ ! -f .env ]; then
     echo "⚠️  .env file not found. Creating from .env.example..."
     cp .env.example .env
-    echo "⚠️  Please edit .env and add your GEMINI_API_KEY"
+    echo "⚠️  Please edit .env and set JWT_SECRET (and GEMINI_API_KEY for AI reviews)"
     exit 1
 fi
 

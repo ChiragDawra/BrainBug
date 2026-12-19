@@ -1,95 +1,74 @@
-import BugEntry from "../models/bugEntry.model.js";
 import mongoose from "mongoose";
+import BugEntry from "../models/bugEntry.model.js";
 
+const RANGES = { today: 0, week: 7, month: 30, year: 365 };
+
+export function dateFilter(range, now = new Date()) {
+  if (!range || range === "all" || !(range in RANGES)) return null;
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - RANGES[range]);
+  return { $gte: start };
+}
+
+/** GET /api/bug-history?type=&date=today|week|month|year&page=&limit= */
 export const getBugHistory = async (req, res) => {
-    try {
-        const { userId, bugType, dateRange, page = 1, limit = 10 } = req.query;
+  try {
+    const filter = { userId: req.userId };
+    if (req.query.type && req.query.type !== "all") filter.bugType = String(req.query.type);
+    const ts = dateFilter(req.query.date);
+    if (ts) filter.timestamp = ts;
 
-        if (!userId) {
-            return res.status(400).json({ error: "userId is required" });
-        }
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
+    const [total, bugs] = await Promise.all([
+      BugEntry.countDocuments(filter),
+      BugEntry.find(filter).sort({ timestamp: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+    ]);
 
-        // Handle userId - support both ObjectId and String (for demo/test users)
-        let userIdForQuery = userId;
-        if (typeof userId === 'string' && mongoose.Types.ObjectId.isValid(userId) && userId.length === 24) {
-            userIdForQuery = new mongoose.Types.ObjectId(userId);
-        }
-
-        // Build query filter
-        const filter = { userId: userIdForQuery };
-
-        // Filter by bugType if provided
-        if (bugType) {
-            filter.bugType = bugType;
-        }
-
-        // Filter by dateRange if provided
-        if (dateRange) {
-            const now = new Date();
-            let startDate = null;
-
-            switch (dateRange.toLowerCase()) {
-                case 'today':
-                    startDate = new Date();
-                    startDate.setHours(0, 0, 0, 0);
-                    break;
-                case 'week':
-                    startDate = new Date();
-                    startDate.setDate(startDate.getDate() - 7);
-                    break;
-                case 'month':
-                    startDate = new Date();
-                    startDate.setMonth(startDate.getMonth() - 1);
-                    break;
-                case 'year':
-                    startDate = new Date();
-                    startDate.setFullYear(startDate.getFullYear() - 1);
-                    break;
-                default:
-                    // Try to parse as custom date range (format: "YYYY-MM-DD,YYYY-MM-DD")
-                    const dates = dateRange.split(',');
-                    if (dates.length === 2) {
-                        filter.timestamp = {
-                            $gte: new Date(dates[0]),
-                            $lte: new Date(dates[1])
-                        };
-                    }
-            }
-
-            if (startDate && !filter.timestamp) {
-                filter.timestamp = { $gte: startDate };
-            }
-        }
-
-        // Calculate pagination
-        const pageNum = parseInt(page);
-        const limitNum = parseInt(limit);
-        const skip = (pageNum - 1) * limitNum;
-
-        // Get total count for pagination
-        const total = await BugEntry.countDocuments(filter);
-
-        // Fetch bug entries with pagination
-        const bugs = await BugEntry.find(filter)
-            .sort({ timestamp: -1 })
-            .skip(skip)
-            .limit(limitNum)
-            .lean();
-
-        return res.json({
-            success: true,
-            data: bugs,
-            pagination: {
-                page: pageNum,
-                limit: limitNum,
-                total,
-                totalPages: Math.ceil(total / limitNum)
-            }
-        });
-
-    } catch (err) {
-        console.error("Error in getBugHistory:", err);
-        res.status(500).json({ error: "Internal Server Error", message: err.message });
-    }
+    return res.json({
+      success: true,
+      data: bugs.map((b) => ({
+        id: String(b._id),
+        type: b.bugType,
+        file: b.filePath,
+        line: b.findings?.[0]?.line ?? null,
+        date: new Date(b.timestamp).toISOString(),
+        language: b.language,
+        rootCause: b.rootCause,
+        recommendation: b.recommendation,
+        suggestedFix: b.suggestedFix,
+        source: b.source,
+        isRepeat: Boolean(b.isRepeat),
+      })),
+      pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+    });
+  } catch (err) {
+    console.error("Error in getBugHistory:", err);
+    return res.status(500).json({ error: "Could not load bug history" });
+  }
 };
 
+/** GET /api/bug-types: the bug types this user has, for the filter. */
+export const getBugTypes = async (req, res) => {
+  try {
+    const types = await BugEntry.distinct("bugType", { userId: req.userId });
+    return res.json(types.sort());
+  } catch (err) {
+    console.error("Error in getBugTypes:", err);
+    return res.status(500).json({ error: "Could not load bug types" });
+  }
+};
+
+/** DELETE /api/bug-history/:id: remove one of your own entries. */
+export const deleteBug = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(404).json({ error: "Not found" });
+    const result = await BugEntry.deleteOne({ _id: req.params.id, userId: req.userId });
+    if (result.deletedCount === 0) return res.status(404).json({ error: "Not found" });
+    return res.status(204).end();
+  } catch (err) {
+    console.error("Error in deleteBug:", err);
+    return res.status(500).json({ error: "Could not delete the entry" });
+  }
+};

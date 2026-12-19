@@ -5,3 +5,6 @@ npm-debug.log
 *.md
 .git
 .gitignore
+Ml
+src/__tests__
+coverage

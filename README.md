@@ -1,217 +1,106 @@
-# BrainBug - AI-Powered Bug Analysis Platform
+# BrainBug
 
-BrainBug is an intelligent coding companion that helps developers analyze, track, and learn from their bugs using AI-powered insights.
+**An AI coding coach that learns from your bugs.** Paste code you are unsure
+about and BrainBug finds the bug, explains why it happens and how to fix it,
+and saves it to your history. Over time it learns which mistakes *you* make
+most, checks new code for those first, warns you when you repeat one, and
+tracks whether you are improving.
 
-## 🚀 Features
+Frontend: https://brain-bug.vercel.app
 
-- **AI Bug Analysis**: Powered by Google Gemini AI for intelligent bug pattern recognition
-- **Dashboard**: Real-time overview of your coding progress and bug statistics
-- **Bug History**: Track and analyze your bug patterns over time
-- **Analytics**: Detailed insights into your coding improvements
-- **Dark/Light Theme**: Toggle between themes for comfortable viewing
+## How an analysis works
 
-## 📋 Prerequisites
+1. **Built-in checks.** Fifteen rules catch common mistakes in Python,
+   JavaScript, TypeScript and Java: division by `len()`, mutable default
+   arguments, bare `except`, loose `==`, off-by-one loops, `async` inside
+   `forEach`, empty `catch`, string `==` in Java, endless loops, hard-coded
+   secrets and more. Each finding names the line and the fix.
+2. **AI review (optional).** With a Gemini key, the code, those findings and
+   your three most frequent past mistakes go to Gemini, which returns a
+   structured review. Without a key, or if Gemini fails, the built-in findings
+   become the review, so BrainBug always works.
+3. **Learning.** Real bugs are saved to your history (clean code is not). The
+   dashboard works out your most common mistake, how often mistakes repeat,
+   whether bugs are rising or falling fortnight to fortnight, which mistakes
+   you have stopped making, and an improvement score, with advice for the
+   mistake to focus on next.
 
-- Docker and Docker Compose (recommended)
-- OR Node.js 18+ and MongoDB (for local development)
+## Features
 
-## 🐳 Quick Start with Docker (Recommended)
+- Accounts with hashed passwords and signed sessions; each user sees only
+  their own history.
+- **Analyze:** paste code, get the bug, root cause, how to avoid it, and a fix.
+- **Dashboard:** stats, insights and bugs per day over 30 days.
+- **Bug History:** filter by type and date, see the cause and fix, delete entries.
+- **Analytics:** bugs by type, project and language, an activity heatmap in
+  your local time, and a roadmap built from your history.
 
-### 1. Clone the repository
+## Run it
+
+### Docker
+
 ```bash
-git clone <your-repo-url>
-cd BrainBug
+cp .env.example .env     # set JWT_SECRET; GEMINI_API_KEY is optional
+docker-compose up -d --build
 ```
 
-### 2. Set up environment variables
-```bash
-cp .env.example .env
-# Edit .env and add your Gemini API key
-```
+Frontend http://localhost:3000, API http://localhost:5001, MongoDB on 27017.
 
-### 3. Start all services
-```bash
-docker-compose up -d
-```
+### Without Docker
 
-This will start:
-- MongoDB on port 27017
-- Backend API on port 5001
-- Frontend on port 3000
-
-### 4. Access the application
-Open your browser and navigate to: **http://localhost:3000**
-
-### 5. Stop all services
-```bash
-docker-compose down
-```
-
-### 6. Stop and remove all data
-```bash
-docker-compose down -v
-```
-
-## 💻 Local Development (Without Docker)
-
-### Backend Setup
+Needs Node 20+ and MongoDB.
 
 ```bash
 cd brainbug-backend
-
-# Install dependencies
 npm install
+cat > .env <<'ENV'
+MONGO_URI=mongodb://localhost:27017/brainbug
+JWT_SECRET=change-me
+GEMINI_API_KEY=
+ENV
+npm run dev              # http://localhost:5001
 
-# Create .env file
-echo "GEMINI_API_KEY=your_api_key_here" > .env
-echo "MONGO_URI=mongodb://localhost:27017/brainbug" >> .env
-
-# Start MongoDB (if not running)
-# macOS: brew services start mongodb-community
-# Linux: sudo systemctl start mongod
-
-# Start backend
-npm run dev
-```
-
-Backend will run on: **http://localhost:5001**
-
-### Frontend Setup
-
-```bash
-cd brainbug-frontend
-
-# Install dependencies
+cd ../brainbug-frontend
 npm install
-
-# Start frontend
-npm run dev
+npm run dev              # http://localhost:3000
 ```
 
-Frontend will run on: **http://localhost:3000**
+Set `VITE_API_URL` in the frontend if the API is not at
+`http://localhost:5001/api`, and add the frontend's address to the backend's
+`CORS_ORIGINS`.
 
-## 🏗️ Project Structure
+## API
 
-```
-BrainBug/
-├── brainbug-backend/          # Node.js/Express backend
-│   ├── src/
-│   │   ├── controllers/       # Request handlers
-│   │   ├── models/           # MongoDB models
-│   │   ├── routes/           # API routes
-│   │   ├── services/         # Business logic
-│   │   └── index.js          # Entry point
-│   ├── Dockerfile
-│   └── package.json
-│
-├── brainbug-frontend/         # React/TypeScript frontend
-│   ├── src/
-│   │   ├── components/       # React components
-│   │   ├── contexts/         # React contexts (Auth, Theme)
-│   │   ├── services/         # API services
-│   │   └── App.tsx           # Main app component
-│   ├── Dockerfile
-│   ├── nginx.conf
-│   └── package.json
-│
-├── docker-compose.yml         # Docker orchestration
-└── README.md
-```
+All routes except sign-up and sign-in need `Authorization: Bearer <token>`.
 
-## 🔧 Configuration
+| Method | Path | What it does |
+|---|---|---|
+| POST | `/api/auth/signup` | `{ name, email, password }` → `{ token, user }` |
+| POST | `/api/auth/login` | `{ email, password }` → `{ token, user }` |
+| GET | `/api/auth/me` | The signed-in user |
+| POST | `/api/analyze` | `{ code, filePath?, language? }` → review, findings, repeat warning |
+| GET | `/api/dashboard` | Stats, insights, bugs per day, recent bugs |
+| GET | `/api/analytics?tzOffset=` | Distributions, heatmap, roadmap |
+| GET | `/api/bug-history?type=&date=&page=` | Paged history; `date` is `today`, `week`, `month` or `year` |
+| DELETE | `/api/bug-history/:id` | Delete one of your entries |
+| GET | `/api/bug-types` | Your bug types, for filters |
 
-### Backend Environment Variables
+Sign-up, sign-in and analysis are rate limited.
 
-- `PORT` - Backend server port (default: 5001)
-- `MONGO_URI` - MongoDB connection string
-- `GEMINI_API_KEY` - Google Gemini API key for AI features
-- `NODE_ENV` - Environment (development/production)
+## Tests
 
-### Frontend Configuration
-
-The frontend automatically connects to the backend at `http://localhost:5001/api`
-
-## 📚 API Endpoints
-
-### Dashboard
-- `GET /api/dashboard?userId=<userId>` - Get dashboard data
-
-### Analytics
-- `GET /api/analytics?userId=<userId>` - Get analytics data
-
-### Bug History
-- `GET /api/bug-history?userId=<userId>` - Get bug history with filters
-
-### Bug Analysis
-- `POST /api/analyze` - Analyze code and detect bugs
-
-## 🛠️ Development Commands
-
-### Backend
 ```bash
-npm run dev      # Start with nodemon (hot reload)
-npm start        # Start production server
-npm test         # Run tests
+cd brainbug-backend && npm test    # 34 tests: checks, insights, Gemini parsing, every API route
+cd brainbug-frontend && npm test   # 4 tests: Analyze page, sign-in, route guard
 ```
 
-### Frontend
-```bash
-npm run dev      # Start development server
-npm run build    # Build for production
-npm run preview  # Preview production build
-```
+The API tests drive the real Express app with in-memory stand-ins for the two
+database models, so they need no MongoDB.
 
-### Docker
-```bash
-docker-compose up -d              # Start all services
-docker-compose down               # Stop all services
-docker-compose logs -f backend    # View backend logs
-docker-compose logs -f frontend   # View frontend logs
-docker-compose restart backend    # Restart backend
-docker-compose build --no-cache   # Rebuild images
-```
+## The model folder
 
-## 🔍 Troubleshooting
+`brainbug-backend/Ml` holds the team's scripts and data for fine-tuning CodeT5
+on the PyResBugs dataset. The app does not need it. To use a trained model,
+host it (for example on a Hugging Face Inference Endpoint) and set
+`HF_ENDPOINT_URL` and `HF_TOKEN`; its output is then added to each analysis.
 
-### Port 5000 already in use (macOS)
-macOS AirPlay uses port 5000. BrainBug uses port 5001 instead.
-
-### MongoDB connection issues
-```bash
-# Check if MongoDB is running
-docker-compose ps
-
-# View MongoDB logs
-docker-compose logs mongodb
-
-# Restart MongoDB
-docker-compose restart mongodb
-```
-
-### Frontend can't connect to backend
-- Ensure backend is running on port 5001
-- Check CORS configuration in `brainbug-backend/src/index.js`
-- Verify API URL in `brainbug-frontend/src/services/api.ts`
-
-## 🤝 Contributing
-
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-
-## 📝 License
-
-This project is licensed under the MIT License.
-
-## 👥 Authors
-
-- Your Name - Initial work
-
-## 🙏 Acknowledgments
-
-- Google Gemini AI for powering the bug analysis
-- MongoDB for the database
-- React and Vite for the frontend framework
-- Express.js for the backend framework

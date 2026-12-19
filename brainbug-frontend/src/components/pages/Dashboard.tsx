@@ -1,8 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { Bug, TrendingUp, AlertTriangle, Sparkles } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { getDashboardData, DashboardData as ApiDashboardData } from '../../services/api'; // 1. Import your API function
+import { getDashboardData, errorMessage } from '../../services/api';
+import { useAuth } from '../../contexts/AuthContext';
 
 // --- 2. Define your data interface ---
 interface DashboardData {
@@ -10,7 +12,8 @@ interface DashboardData {
     totalBugs: number;
     mostCommonMistake: string;
     improvementScore: number;
-    improvementTrend: string; // e.g., "+12% from last month"
+    improvementTrend: string;
+    mostCommonShare: number;
   };
   aiAnalysis: {
     patternRecognition: string;
@@ -23,7 +26,7 @@ interface DashboardData {
     id: string; // Use string for IDs from a database
     type: string;
     file: string;
-    line: number;
+    line: number | null;
     date: string;
   }[];
 }
@@ -36,6 +39,7 @@ const DEFAULT_DASHBOARD_DATA: DashboardData = {
     mostCommonMistake: "N/A",
     improvementScore: 0,
     improvementTrend: "Loading...",
+    mostCommonShare: 0,
   },
   aiAnalysis: {
     patternRecognition: "Analyzing your error patterns...",
@@ -54,6 +58,7 @@ export function Dashboard() {
   const [error, setError] = useState<string | null>(null);
   // Initialize state with the default empty data
   const [data, setData] = useState<DashboardData>(DEFAULT_DASHBOARD_DATA);
+  const { user } = useAuth();
 
   // --- 5. Set up your data fetching effect ---
   useEffect(() => {
@@ -66,18 +71,15 @@ export function Dashboard() {
         const liveData = await getDashboardData();
         
         // The API's 'bugsOverTime' might have 'count'. We need 'bugs' for the chart.
-        const formattedLiveData : any = {
+        const formattedLiveData: DashboardData = {
           ...liveData,
-          bugsOverTime: liveData.bugsOverTime.map(item => ({
-            date: item.date,
-            bugs: item.count || 0 // Map 'count' to 'bugs'
-          }))
+          bugsOverTime: liveData.bugsOverTime.map((item) => ({ date: item.date.slice(5), bugs: item.count })),
         };
         
         setData(formattedLiveData); // Set the live data
 
-      } catch (err: any) {
-        setError(err.message || 'An unknown error occurred.');
+      } catch (err) {
+        setError(errorMessage(err, 'Could not load the dashboard.'));
         console.error(err);
         // On error, we just stay on the DEFAULT_DASHBOARD_DATA
         // No ugly error message, but we log it.
@@ -97,10 +99,19 @@ export function Dashboard() {
       <div>
         <h2 className="text-3xl mb-2">
           <span className="bg-gradient-to-r from-cyan-400 to-purple-500 bg-clip-text text-transparent">Welcome back</span>
-          <span className="text-white">, Developer!</span>
+          <span className="text-white">, {user?.name ?? "Developer"}!</span>
         </h2>
         <p className="text-gray-400">Here's your coding progress overview</p>
       </div>
+
+      {error && (
+        <p role="alert" className="text-sm text-red-400 bg-red-500/10 border border-red-500/30 rounded-md px-3 py-2">{error}</p>
+      )}
+      {!loading && !error && data.stats.totalBugs === 0 && (
+        <div className="p-4 rounded-lg border border-cyan-500/30 bg-cyan-500/5 text-sm text-gray-300">
+          No bugs yet. <Link to="/analyze" className="text-cyan-400 underline">Analyse some code</Link> and your stats and insights start here.
+        </div>
+      )}
 
       {/* Stats Widgets - Now using data from state */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -124,7 +135,7 @@ export function Dashboard() {
           </CardHeader>
           <CardContent>
             <div className="text-xl text-white">{data.stats.mostCommonMistake}</div>
-            <p className="text-xs text-gray-500 mt-1">32% of all bugs</p> {/* This can also be dynamic */}
+            <p className="text-xs text-gray-500 mt-1">{data.stats.totalBugs ? `${data.stats.mostCommonShare}% of all bugs` : "Nothing yet"}</p>
           </CardContent>
         </Card>
 
@@ -147,8 +158,8 @@ export function Dashboard() {
             <Sparkles className="h-5 w-5 text-purple-400" />
           </CardHeader>
           <CardContent>
-            <div className="text-sm text-white">Bug History Analysis</div>
-            <p className="text-xs text-gray-500 mt-1">View detailed insights</p>
+            <Link to="/analyze" className="text-sm text-white hover:text-cyan-300">Analyze new code →</Link>
+            <p className="text-xs text-gray-500 mt-1">Every bug found is added to your history</p>
           </CardContent>
         </Card>
       </div>
@@ -163,28 +174,28 @@ export function Dashboard() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="p-4 rounded-lg bg-[#0d1117] border border-gray-800">
-            <h4 className="text-sm mb-2 text-purple-400">識 Pattern Recognition</h4>
+            <h4 className="text-sm mb-2 text-purple-400">Pattern Recognition</h4>
             <p className="text-sm text-gray-300">
               {data.aiAnalysis.patternRecognition}
             </p>
           </div>
           
           <div className="p-4 rounded-lg bg-[#0d1117] border border-gray-800">
-            <h4 className="text-sm mb-2 text-cyan-400">庁 Root Cause Analysis</h4>
+            <h4 className="text-sm mb-2 text-cyan-400">Root Cause Analysis</h4>
             <p className="text-sm text-gray-300">
               {data.aiAnalysis.rootCauseAnalysis}
             </p>
           </div>
 
           <div className="p-4 rounded-lg bg-[#0d1117] border border-gray-800">
-            <h4 className="text-sm mb-2 text-green-400">笨ｨ Improvement Insights</h4>
+            <h4 className="text-sm mb-2 text-green-400">Improvement Insights</h4>
             <p className="text-sm text-gray-300">
               {data.aiAnalysis.improvementInsights}
             </p>
           </div>
 
           <div className="p-4 rounded-lg bg-[#0d1117] border border-gray-800">
-            <h4 className="text-sm mb-2 text-pink-400">雌 Personalized Recommendation</h4>
+            <h4 className="text-sm mb-2 text-pink-400">Personalized Recommendation</h4>
             <p className="text-sm text-gray-300">
               {data.aiAnalysis.personalizedRecommendation}
             </p>
@@ -257,7 +268,7 @@ export function Dashboard() {
                       <span className="text-gray-100">{bug.type}</span>
                     </div>
                     <p className="text-sm text-gray-400 mt-1">
-                      {bug.file}:<span className="text-cyan-400">{bug.line}</span>
+                      {bug.file}{bug.line ? <span className="text-cyan-400">:{bug.line}</span> : null}
                     </p>
                   </div>
                   <span className="text-sm text-gray-500">{bug.date}</span>

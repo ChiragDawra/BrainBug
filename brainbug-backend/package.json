@@ -1,16 +1,14 @@
 {
   "name": "brainbug-backend",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "BrainBug API: code analysis, bug history and learning insights",
+  "main": "src/index.js",
   "scripts": {
-    "test": "node test-api.js",
-    "test:api": "node test-api.js",
-    "test:unit": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
-    "test:unit:watch": "node --experimental-vm-modules node_modules/jest/bin/jest.js --watch",
-    "test:unit:coverage": "node --experimental-vm-modules node_modules/jest/bin/jest.js --coverage",
     "start": "node src/index.js",
-    "dev": "nodemon src/index.js"
+    "dev": "nodemon src/index.js",
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
+    "test:watch": "node --experimental-vm-modules node_modules/jest/bin/jest.js --watch",
+    "test:coverage": "node --experimental-vm-modules node_modules/jest/bin/jest.js --coverage"
   },
   "keywords": [],
   "author": "",
@@ -18,10 +16,11 @@
   "type": "module",
   "dependencies": {
     "axios": "^1.13.2",
+    "bcryptjs": "^3.0.3",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "express": "^5.1.0",
-    "i": "^0.3.7",
+    "jsonwebtoken": "^9.0.3",
     "mongoose": "^8.19.3"
   },
   "devDependencies": {

@@ -1,140 +1,105 @@
 import axios from "axios";
 
-// Helper function to wait/delay
-const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Helper function to detect language from file path
-const getLanguageFromPath = (filePath) => {
-    const ext = filePath.split('.').pop()?.toLowerCase();
-    const langMap = {
-        'ts': 'TypeScript',
-        'tsx': 'TypeScript',
-        'js': 'JavaScript',
-        'jsx': 'JavaScript',
-        'py': 'Python',
-        'java': 'Java'
-    };
-    return langMap[ext] || 'Other';
-};
+/** Models tried in order. A 404 moves on to the next one. */
+const MODELS = (process.env.GEMINI_MODELS || "gemini-2.5-flash,gemini-2.5-flash-lite").split(",").map((m) => m.trim());
 
-export const analyzeWithGemini = async (code, mlOutput, filePath = "", retries = 3) => {
-    // Extract project name and language from filePath
-    const projectName = filePath ? filePath.split('/').filter(Boolean)[0] || 'Unknown' : 'Unknown';
-    const language = filePath ? getLanguageFromPath(filePath) : 'Other';
-    
-    const prompt = `
-    You are BrainBug AI. Analyze the following code and return a JSON object with the following structure:
-    {
-      "bugType": "string (e.g., 'Logic Error', 'Syntax Error', 'Performance Issue', etc.)",
-      "rootCause": "string (detailed explanation of why this bug exists)",
-      "recommendation": "string (general recommendation for avoiding this type of bug)",
-      "suggestedFix": "string (specific code fix or improvement suggestion)"
-    }
+export const isGeminiConfigured = () => Boolean(process.env.GEMINI_API_KEY);
 
-    ML Model says:
-    ${JSON.stringify(mlOutput, null, 2)}
+/**
+ * Pull a JSON object out of a model reply, tolerating ```json fences and
+ * leading or trailing prose.
+ */
+export function parseModelJson(text) {
+  if (typeof text !== "string") throw new Error("Model reply was empty");
+  const unfenced = text.replace(/^\s*```(?:json)?\s*/i, "").replace(/\s*```\s*$/, "");
+  try {
+    return JSON.parse(unfenced);
+  } catch {
+    const start = unfenced.indexOf("{");
+    const end = unfenced.lastIndexOf("}");
+    if (start >= 0 && end > start) return JSON.parse(unfenced.slice(start, end + 1));
+    throw new Error("Model reply was not JSON");
+  }
+}
 
-    File Path: ${filePath || 'Not provided'}
+/** Keep only the fields we store, as trimmed strings, with a boolean hasBug. */
+export function normaliseAnalysis(raw) {
+  const str = (v, fallback) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 4000) : fallback);
+  const bugType = str(raw?.bugType, "Unknown");
+  const hasBug =
+    typeof raw?.hasBug === "boolean" ? raw.hasBug : !/^(none|no (bug|issue)s?( found)?)$/i.test(bugType);
+  return {
+    hasBug,
+    bugType: hasBug ? bugType : "No Issues Found",
+    rootCause: str(raw?.rootCause, "No root cause given."),
+    recommendation: str(raw?.recommendation, "No recommendation given."),
+    suggestedFix: str(raw?.suggestedFix, "No fix suggested."),
+  };
+}
 
-    Analyze the code deeply and provide:
-    - The most critical bug type found
-    - Root cause analysis
-    - Recommendation for improvement
-    - Suggested fix
+export function buildPrompt({ code, language, filePath, staticResult, history }) {
+  const findings = staticResult.findings.length
+    ? staticResult.findings.map((f) => `- line ${f.line}: ${f.bugType}: ${f.message}`).join("\n")
+    : "- none";
+  return `You are BrainBug, a code reviewer that helps one developer stop repeating mistakes.
 
-    Code:
-    ${code}
+Review the ${language} code below and reply with ONLY a JSON object:
+{
+  "hasBug": boolean,
+  "bugType": "short category, e.g. Off-by-One Error, Null Reference, Logic Error",
+  "rootCause": "why the most serious bug happens, naming the line",
+  "recommendation": "how to avoid this kind of bug in future",
+  "suggestedFix": "the corrected code or a precise change"
+}
+If the code has no real bug, set hasBug to false and bugType to "No Issues Found".
 
-    IMPORTANT: Return ONLY valid JSON, no additional text or markdown formatting.
-    `;
+File: ${filePath || "not given"}
+Static checks already found:
+${findings}
+${history ? `This developer's most frequent past mistakes: ${history}. Check for these first, and say so in rootCause if this is a repeat.\n` : ""}
+Code:
+\`\`\`
+${code}
+\`\`\``;
+}
 
-    // Try different models in order of preference
-    const models = [
-        'gemini-2.5-flash',
-        'gemini-2.0-flash',
-        'gemini-1.5-flash-latest'  // Fallback
-    ];
-
-    let lastError = null;
-
-    // Try each model
-    for (const model of models) {
-        // Retry logic for each model
-        for (let attempt = 1; attempt <= retries; attempt++) {
-            try {
-                console.log(`Attempting Gemini API call with ${model} (attempt ${attempt}/${retries})...`);
-                
-                const result = await axios.post(
-                    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${process.env.GEMINI_API_KEY}`,
-                    {
-                        contents: [{ parts: [{ text: prompt }] }]
-                    },
-                    {
-                        timeout: 30000 // 30 second timeout
-                    }
-                );
-
-                // Extract the text from Gemini's response
-                const analysisText = result.data.candidates?.[0]?.content?.parts?.[0]?.text;
-
-                console.log(`Analysis: ${analysisText}`)
-
-                if (!analysisText) {
-                    throw new Error("No analysis text returned from Gemini.");
-                }
-
-                // 3. NEW: Parse the text response into a JSON object
-                let parsedAnalysis;
-                try {
-                    parsedAnalysis = JSON.parse(analysisText);
-                } catch (parseError) {
-                    console.error("Critical: Gemini response was not valid JSON.");
-                    console.error("Raw Response:", analysisText);
-                    // This is a failure, throw an error to trigger retry/failure
-                    throw new Error(`Failed to parse Gemini JSON: ${parseError.message}`);
-                }
-                
-                console.log(`✓ Successfully analyzed and parsed with ${model}`);
-                
-                return {
-                    analysis: parsedAnalysis, // Return the object, not text
-                    model: model,
-                    rawResponse: result.data
-                };
-
-            } catch (error) {
-                lastError = error;
-                const errorMessage = error.response?.data?.error?.message || error.message;
-                const errorCode = error.response?.data?.error?.code || error.response?.status;
-
-                console.error(`✗ Gemini API Error (${model}, attempt ${attempt}): ${errorCode} - ${errorMessage}`);
-
-                // If model not found, try next model immediately
-                if (errorCode === 404) {
-                    console.log(`Model ${model} not available, trying next model...`);
-                    break; // Break retry loop, try next model
-                }
-
-                // If overloaded or rate limited, wait before retrying
-                if (errorCode === 503 || errorCode === 429) {
-                    if (attempt < retries) {
-                        const waitTime = attempt * 2000; // Exponential backoff: 2s, 4s, 6s
-                        console.log(`Waiting ${waitTime}ms before retry...`);
-                        await delay(waitTime);
-                        continue; // Retry same model
-                    }
-                }
-
-                // For other errors, if not last attempt, retry
-                if (attempt < retries) {
-                    await delay(1000);
-                    continue;
-                }
-            }
+/**
+ * Ask Gemini for a structured review. Retries rate limits and overloads with
+ * backoff, and moves to the next model when one is not available.
+ */
+export const analyzeWithGemini = async (prompt, { retries = 3 } = {}) => {
+  if (!isGeminiConfigured()) throw new Error("GEMINI_API_KEY is not set");
+  let lastError = null;
+  for (const model of MODELS) {
+    for (let attempt = 1; attempt <= retries; attempt++) {
+      try {
+        const result = await axios.post(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+          {
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: "application/json", temperature: 0.2 },
+          },
+          {
+            // Header, not query string, so the key never lands in request logs.
+            headers: { "x-goog-api-key": process.env.GEMINI_API_KEY },
+            timeout: 30000,
+          },
+        );
+        const text = result.data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        return { analysis: normaliseAnalysis(parseModelJson(text)), model };
+      } catch (error) {
+        lastError = error;
+        const code = error.response?.data?.error?.code || error.response?.status;
+        if (code === 404) break; // model not available: try the next one
+        if (code === 400 || code === 401 || code === 403) {
+          // Bad key or bad request: retrying will not help.
+          throw new Error(`Gemini rejected the request (${code})`);
         }
+        if (attempt < retries) await delay((code === 429 || code === 503 ? 2000 : 1000) * attempt);
+      }
     }
-
-    // If all models and retries failed
-    console.error("All Gemini models failed. Returning fallback response.");
-    throw new Error(`Failed to analyze code with Gemini after trying all models: ${lastError?.response?.data?.error?.message || lastError?.message}`);
+  }
+  throw new Error(`Gemini failed: ${lastError?.response?.data?.error?.message || lastError?.message || "unknown error"}`);
 };
